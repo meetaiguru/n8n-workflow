@@ -1,0 +1,234 @@
+{
+  "name": "Edit Image Text",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Upload your image here",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "image upload",
+              "fieldType": "file"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f673165a-3459-4d22-ba9f-5e676b474a42",
+      "name": "On form submission",
+      "webhookId": "449aac8b-a67e-4183-a9c4-fa3796be46fb"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.ocr.space/parse/image",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "K87675730588957"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/x-www-form-urlencoded"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "base64Image",
+              "value": "=data:image/jpeg;base64, {{ $json.imageBase64 }}"
+            },
+            {
+              "name": "language",
+              "value": "eng"
+            },
+            {
+              "name": "isoverlayrequired",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        416,
+        0
+      ],
+      "id": "737079f1-c22e-4bab-b793-08b4c0736b08",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.ParsedResults[0] }}",
+        "options": {
+          "systemMessage": "You are an intelligent text layout generator. You will receive JSON from OCR.space containing text fragments with coordinates (Left, Top, Width, Height).\n\nConvert this OCR JSON into a structured list of editable text fields for an image editor. \nEach text field should include:\n- text\n- x position\n- y position\n- width\n- height\n- fontSize (estimate roughly based on Height)\nOutput in clean JSON format only.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        624,
+        0
+      ],
+      "id": "c18e83b2-a65b-4847-a151-685f5fc05371",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        496,
+        208
+      ],
+      "id": "b0b171e4-11ff-41cf-b0ae-ecafea988927",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "AUlpDuyAYdHwXF9F",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  let output = $input.first().json.output;\n\n  // Remove ```json and ``` from the string\n  output = output.replace(/```json|```/g, '').trim();\n\n  // Parse JSON safely\n  try {\n    item.json.structuredText = JSON.parse(output);\n  } catch (e) {\n    item.json.structuredText = [];\n  }\n\n  return item;\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        976,
+        0
+      ],
+      "id": "ce734993-2f56-42c7-9a38-d639ef19d064",
+      "name": "Code1"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const binaryKey = Object.keys(item.binary || {})[0]; // get first binary key (like 'data' or 'photo')\n  if (binaryKey && item.binary[binaryKey].data) {\n    const imageData = item.binary[binaryKey].data;\n    item.json.imageBase64 = imageData.toString('base64');\n  } else {\n    item.json.imageBase64 = null;\n  }\n  return item;\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "813dbed8-7096-4d9a-bbab-0ef16e506ac6",
+      "name": "convert image to base64"
+    },
+    {
+      "parameters": {
+        "jsCode": "const imgB64 = $('convert image to base64').first().json.imageBase64;\nlet w = 800, h = 600;\nif (imgB64) {\n  const b = Buffer.from(imgB64, 'base64');\n  if (b[0] === 0xFF && b[1] === 0xD8) {\n    for (let i = 0; i < b.length - 9; i++)\n      if (b[i] === 0xFF && b[i+1] >= 0xC0 && b[i+1] <= 0xC3) { h = b.readUInt16BE(i+5); w = b.readUInt16BE(i+7); break; }\n  } else if (b.toString('ascii', 0, 8) === '\\x89PNG\\r\\n\\x1a\\n') {\n    w = b.readUInt32BE(16); h = b.readUInt32BE(20);\n  }\n}\n\nconst blocks = items[0].json.structuredText || [];\nconst html = `<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><style>\nbody{margin:0;padding:0;width:${w}px;height:${h}px;position:relative;font-family:Arial,sans-serif;background:white;}\n.text{position:absolute;white-space:nowrap;overflow:hidden;z-index:2;background:transparent;}\n.table-lines{position:absolute;border:1px solid black;box-sizing:border-box;}\n</style></head><body>\n${blocks.map(b=>`<div class=\"text\" style=\"left:${b.x}px;top:${b.y}px;width:${b.width}px;height:${b.height}px;font-size:${b.fontSize}px;line-height:${b.height}px;\"><span contenteditable=\"true\">${b.text.trim()}</span></div>`).join('')}\n<div class=\"table-lines\" style=\"left:0;top:0;width:${w}px;height:${h}px;border:1px solid #ccc;\"></div>\n</body></html>`;\n\nreturn [{\n  json: { fileName: 'editable-with-lines.html' },\n  binary: { file: {\n    data: Buffer.from(html).toString('base64'),\n    mimeType: 'text/html',\n    fileName: 'editable-with-lines.html'\n  }}\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        0
+      ],
+      "id": "007e7f37-c04f-4e51-8568-d705c953d181",
+      "name": "Code"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "convert image to base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "convert image to base64": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "2e499226-5b72-4618-940d-b8882563ac2e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "00d01f3adee223432e4b1047ecf53ba30d4dd7b9e5c2e07971cc4844d20dc9df"
+  },
+  "id": "kajK0DALmQqZz6xw",
+  "tags": []
+}
